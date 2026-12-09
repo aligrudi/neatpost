@@ -29,7 +29,7 @@ static struct sbuf *pg;		/* current page contents */
 static int o_f, o_s, o_m;	/* font and size */
 static int o_h, o_v;		/* current user position */
 static int p_h, p_v;		/* current output position */
-static int o_i, p_i;		/* output and pdf fonts (indices into pfont[]) */
+static int o_i = -1, p_i;	/* output and pdf fonts (indices into pfonts[]) */
 static int p_f, p_s, p_m;	/* output font */
 static int o_queued;		/* queued character type */
 static char o_iset[1024];	/* fonts accessed in this page */
