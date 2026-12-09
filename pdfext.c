@@ -206,6 +206,8 @@ static int nextline(char *pdf, int len, int off)
 int pdf_trailer(char *pdf, int len)
 {
 	int pos = prevline(pdf, len, len);		/* %%EOF */
+	if (pos < 0)
+		return -1;
 	while (!startswith(pdf + pos, "trailer"))
 		if ((pos = prevline(pdf, len, pos)) < 0)
 			return -1;
