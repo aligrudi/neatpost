@@ -21,6 +21,8 @@
 #include <string.h>
 #include "post.h"
 
+#define ILNLEN		1024	/* line limit of input files */
+
 static char *ps_title;		/* document title */
 static int ps_pagewidth = 2159;	/* page width (tenths of a millimetre) */
 static int ps_pageheight = 2794;/* page height (tenths of a millimetre) */
@@ -143,32 +145,38 @@ static void nexteol(void)
 	} while (c >= 0 && c != '\n');
 }
 
-static void nextword(char *s)
+static int nextword(char *s, long sz)
 {
+	char *e = s + sz - 1;
 	int c;
 	nextskip();
 	c = next();
 	while (c >= 0 && !isspace(c)) {
-		*s++ = c;
+		if (s < e)
+			*s++ = c;
 		c = next();
 	}
 	if (c >= 0)
 		back(c);
 	*s = '\0';
+	return s >= e;
 }
 
 /* read until eol */
-static void readln(char *s)
+static int readln(char *s, long sz)
 {
+	char *e = s + sz - 1;
 	int c;
 	c = next();
 	while (c > 0 && c != '\n') {
-		*s++ = c;
+		if (s < e)
+			*s++ = c;
 		c = next();
 	}
 	if (c == '\n')
 		back(c);
 	*s = '\0';
+	return s >= e;
 }
 
 static void postline(void)
@@ -259,8 +267,10 @@ static void postdraw(void)
 	nexteol();
 }
 
-static char *strcut(char *dst, char *src)
+static int strcut(char *dst, char **srcptr, long dstlen)
 {
+	char *dstend = dst + dstlen - 1;
+	char *src = *srcptr;
 	while (*src == ' ' || *src == '\n')
 		src++;
 	if (src[0] == '"') {
@@ -268,60 +278,61 @@ static char *strcut(char *dst, char *src)
 		while (*src && (src[0] != '"' || src[1] == '"')) {
 			if (*src == '"')
 				src++;
-			*dst++ = *src++;
+			*(dst < dstend ? dst++ : dst) = *src++;
 		}
 		if (*src == '"')
 			src++;
 	} else {
 		while (*src && *src != ' ' && *src != '\n')
-			*dst++ = *src++;
+			*(dst < dstend ? dst++ : dst) = *src++;
 	}
 	*dst = '\0';
-	return src;
+	*srcptr = src;
+	return dst >= dstend;
 }
 
 static void postps(void)
 {
 	char cmd[ILNLEN];
 	char arg[ILNLEN];
-	nextword(cmd);
-	readln(arg);
+	if (nextword(cmd, sizeof(cmd)) || readln(arg, sizeof(arg)))
+		return;
 	if (!strcmp("PS", cmd) || !strcmp("ps", cmd))
 		out("%s\n", arg);
 	if (!strcmp("rotate", cmd))
 		outrotate(atoi(arg));
 	if (!strcmp("eps", cmd) || !strcmp("pdf", cmd)) {
 		char path[1 << 12];
-		int hwid, vwid, nspec;
+		int hwid, vwid;
 		char *spec = arg;
-		spec = strcut(path, spec);
-		nspec = sscanf(spec, "%d %d", &hwid, &vwid);
-		if (nspec < 1)
-			hwid = 0;
-		if (nspec < 2)
-			vwid = 0;
-		if (path[0] && !strcmp("eps", cmd))
-			outeps(path, hwid, vwid);
-		if (path[0] && !strcmp("pdf", cmd))
-			outpdf(path, hwid, vwid);
+		if (!strcut(path, &spec, sizeof(path))) {
+			int nspec = sscanf(spec, "%d %d", &hwid, &vwid);
+			if (nspec < 1)
+				hwid = 0;
+			if (nspec < 2)
+				vwid = 0;
+			if (path[0] && !strcmp("eps", cmd))
+				outeps(path, hwid, vwid);
+			if (path[0] && !strcmp("pdf", cmd))
+				outpdf(path, hwid, vwid);
+		}
 	}
 	if (!strcmp("name", cmd)) {
 		char *spec = arg;
-		int nspec;
 		if (name_n == name_sz) {
 			name_sz = name_sz == 0 ? 128 : name_sz * 2;
 			name_desc = mextend(name_desc, name_n, name_sz, sizeof(name_desc[0]));
 			name_page = mextend(name_page, name_n, name_sz, sizeof(name_page[0]));
 			name_offset = mextend(name_offset, name_n, name_sz, sizeof(name_offset[0]));
 		}
-		spec = strcut(name_desc[name_n], spec);
-		nspec = sscanf(spec, "%d %d", &name_page[name_n], &name_offset[name_n]);
-		if (name_desc[name_n][0] && nspec > 0)
-			name_n++;
+		if (!strcut(name_desc[name_n], &spec, sizeof(name_desc[name_n]))) {
+			int nspec = sscanf(spec, "%d %d", &name_page[name_n], &name_offset[name_n]);
+			if (name_desc[name_n][0] && nspec > 0)
+				name_n++;
+		}
 	}
 	if (!strcmp("mark", cmd)) {
 		char *spec = arg;
-		int nspec;
 		if (mark_n == mark_sz) {
 			mark_sz = mark_sz == 0 ? 128 : mark_sz * 2;
 			mark_desc = mextend(mark_desc, mark_n, mark_sz, sizeof(mark_desc[0]));
@@ -329,20 +340,22 @@ static void postps(void)
 			mark_offset = mextend(mark_offset, mark_n, mark_sz, sizeof(mark_offset[0]));
 			mark_level = mextend(mark_level, mark_n, mark_sz, sizeof(mark_level[0]));
 		}
-		spec = strcut(mark_desc[mark_n], spec);
-		nspec = sscanf(spec, "%d %d %d", &mark_page[mark_n],
+		if (!strcut(mark_desc[mark_n], &spec, sizeof(mark_desc[mark_n]))) {
+			int nspec = sscanf(spec, "%d %d %d", &mark_page[mark_n],
 				&mark_offset[mark_n], &mark_level[mark_n]);
-		if (mark_desc[mark_n][0] && nspec > 0)
-			mark_n++;
+			if (mark_desc[mark_n][0] && nspec > 0)
+				mark_n++;
+		}
 	}
 	if (!strcmp("link", cmd)) {
 		char link[1 << 12];
-		int hwid, vwid, nspec;
+		int hwid, vwid;
 		char *spec = arg;
-		spec = strcut(link, spec);
-		nspec = sscanf(spec, "%d %d", &hwid, &vwid);
-		if (link[0] && nspec == 2)
-			outlink(link, hwid, vwid);
+		if (!strcut(link, &spec, sizeof(link))) {
+			int nspec = sscanf(spec, "%d %d", &hwid, &vwid);
+			if (link[0] && nspec == 2)
+				outlink(link, hwid, vwid);
+		}
 	}
 	if (!strcmp("info", cmd)) {
 		char *spec = arg;
@@ -380,11 +393,11 @@ static void postx(void)
 	char cmd[128];
 	char font[128];
 	int pos;
-	nextword(cmd);
+	nextword(cmd, sizeof(cmd));
 	switch (cmd[0]) {
 	case 'f':
 		pos = nextnum();
-		nextword(font);
+		nextword(font, sizeof(font));
 		dev_mnt(pos, font, font);
 		outmnt(pos);
 		break;
@@ -396,7 +409,7 @@ static void postx(void)
 		docheader(ps_title, ps_pagewidth, ps_pageheight, ps_linewidth);
 		break;
 	case 'T':
-		nextword(postdev);
+		nextword(postdev, sizeof(postdev));
 		break;
 	case 's':
 		break;
@@ -440,14 +453,14 @@ static void postcmd(int c)
 		outc(cs);
 		break;
 	case 'm':
-		nextword(cs);
+		nextword(cs, sizeof(cs));
 		outcolor(clr_get(cs));
 		break;
 	case 'N':
 		nextnum();
 		break;
 	case 'C':
-		nextword(cs);
+		nextword(cs, sizeof(cs));
 		outc(cs);
 		break;
 	case 'p':
